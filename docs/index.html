@@ -660,7 +660,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .marchio { font: 700 1.1rem/1 var(--f-display);  
   background: var(--accent); color: var(--accent-fg); padding: 10px 9px; border-radius: var(--r); box-shadow: var(--shadow); white-space: nowrap; }
 
-.cerca { flex: 1; min-width: 0; display: flex; background: var(--surface); border-radius: var(--r); box-shadow: var(--shadow); }
+.cerca { position: relative; flex: 1; min-width: 0; display: flex; background: var(--surface); border-radius: var(--r); box-shadow: var(--shadow); }
 .cerca input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 9px 12px; }
 .cerca input:focus-visible { outline-offset: -2px; border-radius: var(--r); }
 .btn-icona { border: 0; background: var(--surface); border-radius: var(--r); box-shadow: var(--shadow);
@@ -1477,9 +1477,11 @@ body { font-feature-settings: "tnum" 1; -webkit-font-smoothing: antialiased; }
 .tr-campo { position: relative; }
 .tr-sugg { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; margin-top: 4px; display: grid; background: var(--surface); border: 1px solid var(--line);
   border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.15); overflow: hidden; font-weight: 500; }
-.finestra .tr-sugg button { width: 100%; text-align: left; padding: 10px 12px; border-radius: 0; background: transparent; color: var(--fg); font-size: .92rem; }
-.finestra .tr-sugg button + button { border-top: 1px solid var(--line); }
+.tr-sugg button { display: block; border: 0; font: inherit; cursor: pointer; width: 100%; text-align: left; padding: 10px 12px; border-radius: 0; background: transparent; color: var(--fg); font-size: .92rem; }
+.tr-sugg button + button { border-top: 1px solid var(--line); }
 .tr-sugg[hidden] { display: none; }
+.cerca .tr-sugg { z-index: 1200; text-align: left; }
+.tr-sugg .altra { color: var(--accent); font-weight: 600; }
 .tr-sugg small { display: block; color: var(--muted); font-size: .78rem; }
 .finestra .tr-ris button.top { outline: 2px solid var(--accent); }
 .tr-top { display: inline-block; margin-bottom: 2px; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-fg); font-size: .72rem; font-weight: 700; }
@@ -1555,8 +1557,8 @@ body { font-feature-settings: "tnum" 1; -webkit-font-smoothing: antialiased; }
   <div class="riga">
     <div class="marchio"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 8C50 8 18 46 18 64a32 32 0 0 0 64 0C82 46 50 8 50 8Z" fill="var(--brand)"/><path d="M36 58l14 14 14-14" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nome-marchio">pumpy</span></div>
     <form class="cerca" id="cerca" role="search">
-      <label for="comune" hidden>Cerca un comune</label>
-      <input id="comune" list="comuni" placeholder="Cerca comune…" autocomplete="off" enterkeyhint="search">
+      <label for="comune" hidden>Dove vai?</label>
+      <input id="comune" placeholder="Dove vai? Via o città" autocomplete="off" enterkeyhint="go">
       <datalist id="comuni"></datalist>
     </form>
     <button class="btn-icona" id="vicino" type="button" aria-label="Torna dove sei" title="Torna dove sei">
@@ -1586,7 +1588,7 @@ body { font-feature-settings: "tnum" 1; -webkit-font-smoothing: antialiased; }
           <button type="button" data-b="satellite" aria-pressed="false"><i class="anteprima satellite"></i>Satellite</button>
         </div>
         <div class="voci">
-          <button type="button" class="voce" id="tragittoVoce">Pieno lungo il tragitto<small>Dove conviene sulla tua strada, anche fino a un indirizzo</small></button>
+          <button type="button" class="voce" id="comuneVoce">Prezzi in un comune<small>Guarda i distributori di una città</small></button>
           <button type="button" class="voce" id="autoVoce">La tua auto<small id="autoRiass"></small></button>
           <button type="button" class="voce" id="marchiVoce">Marchi<small id="marchiRiass"></small></button>
           <button type="button" class="voce" id="installaVoce" hidden>Installa Pumpy sul telefono</button>
@@ -1919,7 +1921,7 @@ function aggiornaLista() {
     $("conteggio").textContent = "";
     lista.innerHTML = stato.pos
       ? '<li class="vuoto"><button type="button" class="torna" id="tornaQui">Torna ai distributori vicino a te</button></li>'
-      : '<li class="vuoto">Tocca una provincia o cerca un comune per vedere i prezzi.</li>';
+      : '<li class="vuoto">Tocca una provincia o scegli un comune dal menu ☰ per vedere i prezzi.</li>';
     $("tornaQui")?.addEventListener("click", () => { mossaDaTe = false; localizza(true); });
     return;
   }
@@ -2808,7 +2810,7 @@ async function puntoDi(testo) {
   return primo || null;
 }
 // suggerimenti sotto il campo mentre scrivi (via, numero, città)
-function suggerimenti(input) {
+function suggerimenti(input, scelto, extra) {
   const box = document.createElement("div"); box.className = "tr-sugg"; box.hidden = true;
   input.parentNode.appendChild(box);
   input.removeAttribute("list");
@@ -2822,12 +2824,15 @@ function suggerimenti(input) {
       ultima = t;
       const ris = await cercaIndirizzi(t);
       if (ultima !== t || input.value.trim() !== t) return;
-      if (!ris.length) { chiudi(); return; }
-      box.innerHTML = ris.map((x, n) => `<button type="button" data-n="${n}">${esc(x.testo)}${x.sotto ? `<small>${esc(x.sotto)}</small>` : ""}</button>`).join("");
+      if (!ris.length && !extra) { chiudi(); return; }
+      box.innerHTML = ris.map((x, n) => `<button type="button" data-n="${n}">${esc(x.testo)}${x.sotto ? `<small>${esc(x.sotto)}</small>` : ""}</button>`).join("")
+        + (extra ? `<button type="button" class="altra" data-extra="1">${extra.testo}</button>` : "");
       box.hidden = false;
       box.querySelectorAll("button").forEach((b) => b.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-        const x = ris[+b.dataset.n]; scelti.set(x.testo, x); input.value = x.testo; chiudi();
+        e.preventDefault(); chiudi();
+        if (b.dataset.extra) { extra.azione(t); return; }
+        const x = ris[+b.dataset.n]; scelti.set(x.testo, x); input.value = x.testo;
+        if (scelto) scelto(x);
       }));
     }, 350);
   });
@@ -2879,6 +2884,7 @@ function lungoIlPercorso(punti, maxKm) {
   return trovati;
 }
 function togliTragitto() {
+  if ($("comune")) $("comune").value = "";
   if (tragitto.linea) tragitto.linea.remove();
   tragitto.pin.forEach((m) => m.remove());
   tragitto.linea = null; tragitto.pin = []; tragitto.ris = [];
@@ -2899,10 +2905,11 @@ function apriRisultati() {
     el.querySelector(".tutti").addEventListener("click", chiudi);
   });
 }
-function finestraTragitto() {
-  const salvato = leggiJSON("tragitto") || {};
+function finestraTragitto(pref = {}) {
+  const salvato = pref.a ? { a: pref.a } : leggiJSON("tragitto") || {};
+  const prefA = !!pref.a;
   const haiPos = !!(stato.pos || ultimaPos);
-  const da = salvato.da || (haiPos ? TR_QUI : "");
+  const da = salvato.da || (haiPos && !prefA ? TR_QUI : "");
   finestra("Pieno lungo il tragitto", `<p class="nota">Scrivi da dove parti e dove arrivi, anche con via e numero: ti mostriamo dove conviene fare ${{ benzina: "benzina", gasolio: "gasolio", gpl: "GPL", metano: "metano" }[stato.carb]} lungo la strada.</p>
     <label class="tr-campo">Partenza<input id="trDa" autocomplete="off" placeholder="Via, numero e città" value="${esc(da)}"></label>
     ${haiPos ? `<div class="tr-qui"><button type="button" id="trQui">Usa la tua posizione</button></div>` : ""}
@@ -2914,14 +2921,27 @@ function finestraTragitto() {
     el.querySelector("#trQui")?.addEventListener("click", () => { el.querySelector("#trDa").value = TR_QUI; });
     const vai = async () => {
       const bott = el.querySelector("#trVai");
-      if (!stato.completo) { bott.textContent = "Carico i distributori…"; await caricaTutto(); }
       const tDa = el.querySelector("#trDa").value, tA = el.querySelector("#trA").value;
-      bott.textContent = "Cerco gli indirizzi…";
+      bott.disabled = true;
+      const e = await tragittoTra(tDa, tA, (t) => { bott.textContent = t; });
+      bott.disabled = false; bott.textContent = "Cerca i distributori";
+      if (e) err(e); else chiudi();
+    };
+    el.querySelector("#trVai").addEventListener("click", vai);
+    el.querySelectorAll("input").forEach((x) => x.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); vai(); } }));
+    if (!stato.completo) caricaTutto();
+  });
+  if (da || prefA) setTimeout(() => document.querySelector(prefA ? "#trDa" : "#trA")?.focus(), 50);
+}
+// Il calcolo: restituisce un messaggio d'errore, oppure null quando il tragitto è sulla mappa
+async function tragittoTra(tDa, tA, fase) {
+      if (!stato.completo) { fase("Carico i distributori…"); await caricaTutto(); }
+      fase("Cerco gli indirizzi…");
       const [a, b] = await Promise.all([puntoDi(tDa), puntoDi(tA)]);
-      if (!a) { err(tDa.trim() ? `Non trovo “${tDa.trim()}”: prova con via, numero e città, poi scegli dall'elenco.` : "Scrivi da dove parti."); bott.textContent = "Cerca i distributori"; return; }
-      if (!b) { err(tA.trim() ? `Non trovo “${tA.trim()}”: prova con via, numero e città, poi scegli dall'elenco.` : "Scrivi dove arrivi."); bott.textContent = "Cerca i distributori"; return; }
-      if (km(a, b) < .3) { err("Partenza e arrivo sono quasi nello stesso posto."); bott.textContent = "Cerca i distributori"; return; }
-      err(""); bott.textContent = "Calcolo il percorso…"; bott.disabled = true;
+      if (!a) return tDa.trim() ? `Non trovo “${tDa.trim()}”: prova con via, numero e città, poi scegli dall'elenco.` : "Scrivi da dove parti.";
+      if (!b) return tA.trim() ? `Non trovo “${tA.trim()}”: prova con via, numero e città, poi scegli dall'elenco.` : "Scrivi dove arrivi.";
+      if (km(a, b) < .3) return "Partenza e arrivo sono quasi nello stesso posto.";
+      fase("Calcolo il percorso…");
       try { localStorage.setItem("tragitto", JSON.stringify({ da: tDa.trim(), a: tA.trim() })); } catch {}
       const p = await percorso(a, b);
       const c = stato.carb;
@@ -2938,9 +2958,8 @@ function finestraTragitto() {
         r.netto = (media - p) * litri() - r.deviazione;
       }
       const ris = entro.sort((x, y) => y.netto - x.netto || x.al - y.al).slice(0, 5);
-      bott.disabled = false; bott.textContent = "Cerca i distributori";
-      if (!ris.length) { err(`Nessun distributore con ${c === "gpl" ? "GPL" : NOMI[c].toLowerCase()} trovato vicino a questo percorso.`); return; }
-      chiudi(); togliTragitto();
+      if (!ris.length) return `Nessun distributore con ${c === "gpl" ? "GPL" : NOMI[c].toLowerCase()} trovato vicino a questo percorso.`;
+      togliTragitto();
       const durata = p.min ? ` · ${p.min >= 60 ? `${Math.floor(p.min / 60)} h ${Math.round(p.min % 60)} min` : `${Math.round(p.min)} min`}` : "";
       tragitto.testo = `${a.nome === "la tua posizione" ? "Dalla tua posizione" : `Da ${nomeBello(a.nome)}`} a ${nomeBello(b.nome)}, ${Math.round(p.km)} km${durata}${p.vero ? "" : " (in linea d'aria, percorso non disponibile)"}`;
       tragitto.ris = ris;
@@ -2952,14 +2971,36 @@ function finestraTragitto() {
       mossaDaTe = true; if (stato.sel) chiudiDettaglio();
       mappa.fitBounds(tragitto.linea.getBounds().pad(.12));
       apriRisultati();
-    };
-    el.querySelector("#trVai").addEventListener("click", vai);
-    el.querySelectorAll("input").forEach((x) => x.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); vai(); } }));
-    if (!stato.completo) caricaTutto();
-  });
-  if (da) setTimeout(() => document.querySelector("#trA")?.focus(), 50);
+      return null;
 }
-$("tragittoVoce").addEventListener("click", () => { chiudiMenu(); finestraTragitto(); });
+// Barra in alto: "Dove vai?" parte dalla tua posizione; senza posizione chiede la partenza
+async function vaiVerso(testo) {
+  const t = (testo || "").trim(); if (!t) return;
+  const ip = $("comune"); ip.blur();
+  if (!(stato.pos || ultimaPos) && navigator.geolocation) {
+    // chiedo la posizione una volta (se l'hai già concessa è immediata); senza, ti chiedo da dove parti
+    const q = await new Promise((ok) => navigator.geolocation.getCurrentPosition((x) => ok(x.coords), () => ok(null), { maximumAge: 600000, timeout: 6000 }));
+    if (q) stato.pos = stato.pos || { lat: q.latitude, lon: q.longitude, acc: q.accuracy || 200 };
+  }
+  if (!(stato.pos || ultimaPos)) { finestraTragitto({ a: t }); return; }
+  avviso("");
+  const e = await tragittoTra(TR_QUI, t, (f) => { ip.placeholder = f; ip.value = ""; });
+  ip.placeholder = "Dove vai? Via o città"; ip.value = t;
+  if (e) { avviso(e); ip.value = t; }
+}
+suggerimenti($("comune"), (x) => vaiVerso(x.testo), { testo: "Parti da un altro posto…", azione: (t) => finestraTragitto({ a: t }) });
+$("comuneVoce").addEventListener("click", () => {
+  chiudiMenu();
+  finestra("Prezzi in un comune", `<label class="tr-campo">Comune<input id="cmVal" list="comuni" autocomplete="off" placeholder="Es. Modena" enterkeyhint="search"></label>
+    <button type="button" class="salva" id="cmVai">Mostra i distributori</button>`, (el, chiudi) => {
+    const vai = () => { const v = el.querySelector("#cmVal").value; if (!v.trim()) return; chiudi(); vaiAComune(v); };
+    el.querySelector("#cmVai").addEventListener("click", vai);
+    el.querySelector("#cmVal").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); vai(); } });
+    el.querySelector("#cmVal").addEventListener("change", (e) => { if (stato.comuni.has(e.target.value.trim().toLowerCase())) vai(); });
+    caricaTutto();
+  });
+  setTimeout(() => document.querySelector("#cmVal")?.focus(), 50);
+});
 $("trChipLista").addEventListener("click", () => { if (tragitto.ris.length) apriRisultati(); });
 $("trChipChiudi").addEventListener("click", togliTragitto);
 // --- pannello in basso (telefono): chiuso (verdetto + consigliato) o aperto (andamento + lista); si trascina col dito ---
@@ -3056,8 +3097,7 @@ async function vaiAComune(nome) {
   mappa.fitBounds(L.latLngBounds(lista.map((i) => [i.lat, i.lon])).pad(.15), { maxZoom: 14 });
   $("comune").blur();
 }
-$("cerca").addEventListener("submit", (e) => { e.preventDefault(); vaiAComune($("comune").value); });
-$("comune").addEventListener("change", (e) => { if (stato.comuni.has(e.target.value.trim().toLowerCase())) vaiAComune(e.target.value); });
+$("cerca").addEventListener("submit", (e) => { e.preventDefault(); vaiVerso($("comune").value); });
 
 // --- "sei qui": avatar sulla mappa, posizione seguita mentre l'app è aperta ---
 const AVATAR = `<div class="avatar"><span class="alone"></span><span class="faccia"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 16V11l2-5h10l2 5v5"/><path d="M4 11h16v5H4z"/><circle cx="7.5" cy="16.5" r="1.5"/><circle cx="16.5" cy="16.5" r="1.5"/></svg></span><span class="etichetta">Sei qui</span></div>`;
