@@ -1474,6 +1474,16 @@ body { font-feature-settings: "tnum" 1; -webkit-font-smoothing: antialiased; }
 .tr-campo input { min-height: 46px; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--fg); font: 500 1rem var(--f-body); }
 .tr-campo input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tr-qui { margin: -4px 0 10px; }
+.tr-campo { position: relative; }
+.tr-sugg { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; margin-top: 4px; display: grid; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.15); overflow: hidden; font-weight: 500; }
+.finestra .tr-sugg button { width: 100%; text-align: left; padding: 10px 12px; border-radius: 0; background: transparent; color: var(--fg); font-size: .92rem; }
+.finestra .tr-sugg button + button { border-top: 1px solid var(--line); }
+.tr-sugg[hidden] { display: none; }
+.tr-sugg small { display: block; color: var(--muted); font-size: .78rem; }
+.finestra .tr-ris button.top { outline: 2px solid var(--accent); }
+.tr-top { display: inline-block; margin-bottom: 2px; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-fg); font-size: .72rem; font-weight: 700; }
+.tr-risp { display: block; color: var(--down); font-size: .8rem; font-weight: 600; }
 .finestra .tr-qui button { width: auto; padding: 6px 12px; border-radius: 999px; background: var(--surface-2); color: var(--fg); font-size: .85rem; }
 .tr-err { color: var(--up); font-weight: 600; font-size: .9rem; margin: 0 0 10px; }
 .tr-ris { display: grid; gap: 6px; margin: 0 0 12px; max-height: 50vh; overflow: auto; }
@@ -1576,7 +1586,7 @@ body { font-feature-settings: "tnum" 1; -webkit-font-smoothing: antialiased; }
           <button type="button" data-b="satellite" aria-pressed="false"><i class="anteprima satellite"></i>Satellite</button>
         </div>
         <div class="voci">
-          <button type="button" class="voce" id="tragittoVoce">Pieno lungo il tragitto<small>Dove costa meno sulla tua strada</small></button>
+          <button type="button" class="voce" id="tragittoVoce">Pieno lungo il tragitto<small>Dove conviene sulla tua strada, anche fino a un indirizzo</small></button>
           <button type="button" class="voce" id="autoVoce">La tua auto<small id="autoRiass"></small></button>
           <button type="button" class="voce" id="marchiVoce">Marchi<small id="marchiRiass"></small></button>
           <button type="button" class="voce" id="installaVoce" hidden>Installa Pumpy sul telefono</button>
@@ -2761,15 +2771,67 @@ function finestraMarchi() {
 // --- Pieno lungo il tragitto: da dove parti a dove arrivi, i distributori più convenienti vicino alla strada ---
 const TR_QUI = "La tua posizione";
 const tragitto = { linea: null, pin: [], ris: [], testo: "" };
-function puntoDi(testo) {
+// Indirizzi (via e civico) con Photon, il cercatore gratuito di OpenStreetMap; solo Italia
+const ITALIA = "6.6,35.4,18.6,47.1";
+const scelti = new Map();   // testo mostrato nel campo -> punto scelto dai suggerimenti
+function etichetta(f) {
+  const q = f.properties || {};
+  const via = q.street ? `${q.street}${q.housenumber ? ` ${q.housenumber}` : ""}` : q.name || "";
+  const dove = q.city || q.town || q.village || q.county || "";
+  return { testo: [via, dove].filter(Boolean).join(", ") || q.name || "", sotto: [q.postcode, q.state].filter(Boolean).join(" · "), corto: via || dove };
+}
+async function cercaIndirizzi(t, quanti = 5) {
+  try {
+    const c = new AbortController(); const tm = setTimeout(() => c.abort(), 6000);
+    const vicino = stato.pos || ultimaPos;
+    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(t)}&lang=it&limit=${quanti}&bbox=${ITALIA}${vicino ? `&lat=${vicino.lat}&lon=${vicino.lon}` : ""}`, { signal: c.signal });
+    clearTimeout(tm);
+    const d = await r.json();
+    return (d.features || []).filter((f) => f.properties?.countrycode === "IT").map((f) => {
+      const e = etichetta(f), [lon, lat] = f.geometry.coordinates;
+      return { lat, lon, nome: e.corto, testo: e.testo, sotto: e.sotto };
+    }).filter((x) => x.testo);
+  } catch { return []; }
+}
+async function puntoDi(testo) {
   const t = (testo || "").trim();
   if (!t) return null;
   if (t === TR_QUI) { const p = stato.pos || ultimaPos; return p ? { lat: p.lat, lon: p.lon, nome: "la tua posizione" } : null; }
+  if (scelti.has(t)) return scelti.get(t);
   const lista = stato.comuni.get(t.toLowerCase());
-  if (!lista) return null;
-  // il centro del comune: la media dei suoi distributori
-  const lat = lista.reduce((a, i) => a + i.lat, 0) / lista.length, lon = lista.reduce((a, i) => a + i.lon, 0) / lista.length;
-  return { lat, lon, nome: lista[0].comune };
+  if (lista) {
+    // solo il comune: il centro è la media dei suoi distributori
+    const lat = lista.reduce((a, i) => a + i.lat, 0) / lista.length, lon = lista.reduce((a, i) => a + i.lon, 0) / lista.length;
+    return { lat, lon, nome: lista[0].comune };
+  }
+  const [primo] = await cercaIndirizzi(t, 1);
+  return primo || null;
+}
+// suggerimenti sotto il campo mentre scrivi (via, numero, città)
+function suggerimenti(input) {
+  const box = document.createElement("div"); box.className = "tr-sugg"; box.hidden = true;
+  input.parentNode.appendChild(box);
+  input.removeAttribute("list");
+  let timer, ultima = "";
+  const chiudi = () => { box.hidden = true; box.innerHTML = ""; };
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    const t = input.value.trim();
+    if (t.length < 3 || t === TR_QUI || scelti.has(t)) { chiudi(); return; }
+    timer = setTimeout(async () => {
+      ultima = t;
+      const ris = await cercaIndirizzi(t);
+      if (ultima !== t || input.value.trim() !== t) return;
+      if (!ris.length) { chiudi(); return; }
+      box.innerHTML = ris.map((x, n) => `<button type="button" data-n="${n}">${esc(x.testo)}${x.sotto ? `<small>${esc(x.sotto)}</small>` : ""}</button>`).join("");
+      box.hidden = false;
+      box.querySelectorAll("button").forEach((b) => b.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        const x = ris[+b.dataset.n]; scelti.set(x.testo, x); input.value = x.testo; chiudi();
+      }));
+    }, 350);
+  });
+  input.addEventListener("blur", () => setTimeout(chiudi, 150));
 }
 async function percorso(a, b) {
   // strade vere con OSRM (OpenStreetMap); se non risponde, linea dritta (meno precisa)
@@ -2823,14 +2885,15 @@ function togliTragitto() {
   $("trChip").hidden = true;
 }
 function listaTragitto(ris, c) {
-  return `<div class="tr-ris">${ris.map((r, n) => `<button type="button" data-n="${n}"><span class="tr-n">${n + 1}</span>
-    <span><span class="tr-nome">${esc(r.i.bandiera || nomeBello(r.i.nome))} · ${esc(nomeBello(r.i.comune || ""))}</span>
-    <span class="tr-dove">al km ${Math.round(r.al)} · ${testoKm(r.dalla)} dalla strada</span></span>
+  return `<div class="tr-ris">${ris.map((r, n) => `<button type="button" data-n="${n}"${n ? "" : ' class="top"'}><span class="tr-n">${n + 1}</span>
+    <span>${n ? "" : '<span class="tr-top">Conviene</span>'}<span class="tr-nome">${esc(r.i.bandiera || nomeBello(r.i.nome))} · ${esc(nomeBello(r.i.comune || ""))}</span>
+    <span class="tr-dove">al km ${Math.round(r.al)} · ${r.dalla < .15 ? "sulla strada" : `${testoKm(r.dalla)} dalla strada`}</span>
+    ${r.netto >= .5 ? `<span class="tr-risp">${r.netto.toFixed(2).replace(".", ",")} € in meno sul pieno${r.deviazione > .05 ? ", deviazione inclusa" : ""}</span>` : ""}</span>
     <span class="tr-prezzo">${euro(r.i.prezzi[c][0])}</span></button>`).join("")}</div>`;
 }
 function apriRisultati() {
   const c = stato.carb, ris = tragitto.ris;
-  finestra("Lungo il tragitto", `<p class="nota">${esc(tragitto.testo)}. ${NOMI[c]}, i più convenienti vicino alla strada: tocca per i dettagli.</p>
+  finestra("Lungo il tragitto", `<p class="nota">${esc(tragitto.testo)}. ${NOMI[c]}: in cima quello che conviene di più su ${litri()} litri, contando anche la strada per arrivarci. Tocca per i dettagli.</p>
     ${listaTragitto(ris, c)}<button type="button" class="tutti">Chiudi</button>`, (el, chiudi) => {
     el.querySelectorAll(".tr-ris button").forEach((b) => b.addEventListener("click", () => { chiudi(); seleziona(ris[+b.dataset.n].i); }));
     el.querySelector(".tutti").addEventListener("click", chiudi);
@@ -2840,22 +2903,24 @@ function finestraTragitto() {
   const salvato = leggiJSON("tragitto") || {};
   const haiPos = !!(stato.pos || ultimaPos);
   const da = salvato.da || (haiPos ? TR_QUI : "");
-  finestra("Pieno lungo il tragitto", `<p class="nota">Scrivi da dove parti e dove arrivi: ti mostriamo dove costa meno ${{ benzina: "la benzina", gasolio: "il gasolio", gpl: "il GPL", metano: "il metano" }[stato.carb]} vicino alla tua strada.</p>
-    <label class="tr-campo">Partenza<input id="trDa" list="comuni" autocomplete="off" placeholder="Comune di partenza" value="${esc(da)}"></label>
+  finestra("Pieno lungo il tragitto", `<p class="nota">Scrivi da dove parti e dove arrivi, anche con via e numero: ti mostriamo dove conviene fare ${{ benzina: "benzina", gasolio: "gasolio", gpl: "GPL", metano: "metano" }[stato.carb]} lungo la strada.</p>
+    <label class="tr-campo">Partenza<input id="trDa" autocomplete="off" placeholder="Via, numero e città" value="${esc(da)}"></label>
     ${haiPos ? `<div class="tr-qui"><button type="button" id="trQui">Usa la tua posizione</button></div>` : ""}
-    <label class="tr-campo">Arrivo<input id="trA" list="comuni" autocomplete="off" placeholder="Comune di arrivo" value="${esc(salvato.a || "")}"></label>
+    <label class="tr-campo">Arrivo<input id="trA" autocomplete="off" placeholder="Via, numero e città (es. casa di un amico)" value="${esc(salvato.a || "")}"></label>
     <p class="tr-err" id="trErr" hidden></p>
     <button type="button" class="salva" id="trVai">Cerca i distributori</button>`, (el, chiudi) => {
+    el.querySelectorAll("#trDa, #trA").forEach(suggerimenti);
     const err = (t) => { const e = el.querySelector("#trErr"); e.textContent = t || ""; e.hidden = !t; };
     el.querySelector("#trQui")?.addEventListener("click", () => { el.querySelector("#trDa").value = TR_QUI; });
     const vai = async () => {
       const bott = el.querySelector("#trVai");
       if (!stato.completo) { bott.textContent = "Carico i distributori…"; await caricaTutto(); }
       const tDa = el.querySelector("#trDa").value, tA = el.querySelector("#trA").value;
-      const a = puntoDi(tDa), b = puntoDi(tA);
-      if (!a) { err(tDa.trim() ? `Non trovo “${tDa.trim()}”: scegli un comune dall'elenco.` : "Scrivi da dove parti."); bott.textContent = "Cerca i distributori"; return; }
-      if (!b) { err(tA.trim() ? `Non trovo “${tA.trim()}”: scegli un comune dall'elenco.` : "Scrivi dove arrivi."); bott.textContent = "Cerca i distributori"; return; }
-      if (km(a, b) < 1) { err("Partenza e arrivo sono quasi nello stesso posto."); bott.textContent = "Cerca i distributori"; return; }
+      bott.textContent = "Cerco gli indirizzi…";
+      const [a, b] = await Promise.all([puntoDi(tDa), puntoDi(tA)]);
+      if (!a) { err(tDa.trim() ? `Non trovo “${tDa.trim()}”: prova con via, numero e città, poi scegli dall'elenco.` : "Scrivi da dove parti."); bott.textContent = "Cerca i distributori"; return; }
+      if (!b) { err(tA.trim() ? `Non trovo “${tA.trim()}”: prova con via, numero e città, poi scegli dall'elenco.` : "Scrivi dove arrivi."); bott.textContent = "Cerca i distributori"; return; }
+      if (km(a, b) < .3) { err("Partenza e arrivo sono quasi nello stesso posto."); bott.textContent = "Cerca i distributori"; return; }
       err(""); bott.textContent = "Calcolo il percorso…"; bott.disabled = true;
       try { localStorage.setItem("tragitto", JSON.stringify({ da: tDa.trim(), a: tA.trim() })); } catch {}
       const p = await percorso(a, b);
@@ -2865,7 +2930,14 @@ function finestraTragitto() {
       let vicini = lungoIlPercorso(p.punti, p.vero ? 5 : 8).filter(ok);
       let entro = vicini.filter((r) => r.dalla <= (p.vero ? 2 : 4));
       if (entro.length < 3) entro = vicini;
-      const ris = entro.sort((x, y) => x.i.prezzi[c][0] - y.i.prezzi[c][0] || x.al - y.al).slice(0, 5);
+      // conviene = pieno più il carburante per uscire dalla strada e rientrare
+      const media = entro.reduce((m, r) => m + r.i.prezzi[c][0], 0) / entro.length;
+      for (const r of entro) {
+        const p = r.i.prezzi[c][0];
+        r.deviazione = 2 * r.dalla / stato.auto.kml * p;
+        r.netto = (media - p) * litri() - r.deviazione;
+      }
+      const ris = entro.sort((x, y) => y.netto - x.netto || x.al - y.al).slice(0, 5);
       bott.disabled = false; bott.textContent = "Cerca i distributori";
       if (!ris.length) { err(`Nessun distributore con ${c === "gpl" ? "GPL" : NOMI[c].toLowerCase()} trovato vicino a questo percorso.`); return; }
       chiudi(); togliTragitto();
