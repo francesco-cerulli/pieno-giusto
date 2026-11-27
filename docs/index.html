@@ -1475,7 +1475,7 @@ body { font-feature-settings: "tnum" 1; -webkit-font-smoothing: antialiased; }
 .tr-campo input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tr-qui { margin: -4px 0 10px; }
 .tr-campo { position: relative; }
-.tr-sugg { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; margin-top: 4px; display: grid; background: var(--surface); border: 1px solid var(--line);
+.tr-sugg { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; margin-top: 4px; display: grid; max-height: min(60vh, 420px); overflow-y: auto; background: var(--surface); border: 1px solid var(--line);
   border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.15); overflow: hidden; font-weight: 500; }
 .tr-sugg button { display: block; border: 0; font: inherit; cursor: pointer; width: 100%; text-align: left; padding: 10px 12px; border-radius: 0; background: transparent; color: var(--fg); font-size: .92rem; }
 .tr-sugg button + button { border-top: 1px solid var(--line); }
@@ -2782,17 +2782,24 @@ function etichetta(f) {
   const dove = q.city || q.town || q.village || q.county || "";
   return { testo: [via, dove].filter(Boolean).join(", ") || q.name || "", sotto: [q.postcode, q.state].filter(Boolean).join(" · "), corto: via || dove };
 }
-async function cercaIndirizzi(t, quanti = 5) {
+async function cercaIndirizzi(t, quanti = 8) {
   try {
     const c = new AbortController(); const tm = setTimeout(() => c.abort(), 6000);
-    const vicino = stato.pos || ultimaPos;
-    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(t)}&lang=it&limit=${quanti}&bbox=${ITALIA}${vicino ? `&lat=${vicino.lat}&lon=${vicino.lon}` : ""}`, { signal: c.signal });
+    // vicino a te, o alla zona che stai guardando: così "Via Ro" propone prima le vie della tua città
+    const v = stato.pos || ultimaPos || (typeof mappa !== "undefined" && mappa.getZoom() >= 9 ? { lat: mappa.getCenter().lat, lon: mappa.getCenter().lng } : null);
+    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(t)}&lang=it&limit=${quanti + 6}&bbox=${ITALIA}${v ? `&lat=${v.lat}&lon=${v.lon}&location_bias_scale=0.3` : ""}`, { signal: c.signal });
     clearTimeout(tm);
     const d = await r.json();
-    return (d.features || []).filter((f) => f.properties?.countrycode === "IT").map((f) => {
-      const e = etichetta(f), [lon, lat] = f.geometry.coordinates;
-      return { lat, lon, nome: e.corto, testo: e.testo, sotto: e.sotto };
-    }).filter((x) => x.testo);
+    const strada = /^(via|viale|v\.le|piazza|p\.za|corso|c\.so|strada|largo|vicolo|piazzale|lungo)/i.test(t.trim());
+    const visti = new Set();
+    return (d.features || []).filter((f) => f.properties?.countrycode === "IT")
+      .sort((x, y) => strada ? (y.properties.osm_key === "highway" || !!y.properties.street) - (x.properties.osm_key === "highway" || !!x.properties.street) : 0)
+      .map((f) => {
+        const e = etichetta(f), [lon, lat] = f.geometry.coordinates;
+        return { lat, lon, nome: e.corto, testo: e.testo, sotto: e.sotto };
+      })
+      .filter((x) => x.testo && !visti.has(x.testo.toLowerCase()) && visti.add(x.testo.toLowerCase()))   // una via spezzata in tanti tratti: una riga sola
+      .slice(0, quanti);
   } catch { return []; }
 }
 async function puntoDi(testo) {
@@ -2819,7 +2826,7 @@ function suggerimenti(input, scelto, extra) {
   input.addEventListener("input", () => {
     clearTimeout(timer);
     const t = input.value.trim();
-    if (t.length < 3 || t === TR_QUI || scelti.has(t)) { chiudi(); return; }
+    if (t.length < 2 || t === TR_QUI || scelti.has(t)) { chiudi(); return; }
     timer = setTimeout(async () => {
       ultima = t;
       const ris = await cercaIndirizzi(t);
@@ -2834,7 +2841,7 @@ function suggerimenti(input, scelto, extra) {
         const x = ris[+b.dataset.n]; scelti.set(x.testo, x); input.value = x.testo;
         if (scelto) scelto(x);
       }));
-    }, 350);
+    }, 250);
   });
   input.addEventListener("blur", () => setTimeout(chiudi, 150));
 }
