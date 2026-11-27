@@ -1500,6 +1500,19 @@ body { font-feature-settings: "tnum" 1; -webkit-font-smoothing: antialiased; }
 .tr-chip[hidden] { display: none; }
 .tr-chip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tr-chip button { flex: none; min-height: 36px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--surface-2); color: var(--fg); font: 600 .85rem var(--f-body); cursor: pointer; }
+#mappa.con-tragitto .leaflet-marker-pane .pin:not(.tr-p), #mappa.con-tragitto .leaflet-marker-pane .prov { opacity: .32; filter: saturate(.4); }
+.ordina[hidden] { display: none !important; }
+/* tragitto su telefono: tendina un po' più bassa, così il percorso resta in vista sopra */
+@media (max-width: 1023px) { .pannello.in-tragitto:not(.chiuso):not(.con-dettaglio) { max-height: 54%; } }
+/* tragitto: la tendina va dritta al consiglio e all'elenco; il verdetto resta nella barra chiusa */
+.pannello.in-tragitto:not(.chiuso) .verdetto, .pannello.in-tragitto .andamento, .pannello.in-tragitto .tue, .pannello.in-tragitto .pos-stato { display: none !important; }
+.pin.tr-p { background: var(--surface); color: var(--fg); padding: 4px 10px 4px 4px; box-shadow: inset 0 0 0 2px var(--brand), 0 4px 12px rgb(11 31 23 / .25); }
+.pin.tr-p.top { background: var(--brand); color: #fff; box-shadow: 0 0 0 3px var(--surface), 0 6px 16px rgb(11 31 23 / .3); }
+.pin.tr-p.scelto { background: var(--fg); color: var(--surface); }
+.tr-num { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-right: 4px; border-radius: 50%; background: var(--brand); color: #fff; font: 800 12px/1 var(--f-body); }
+.pin.tr-p.top .tr-num, .pin.tr-p.scelto .tr-num { background: #fff; color: var(--brand); }
+.lista .nome .tr-num { width: 22px; height: 22px; margin-right: 6px; vertical-align: -3px; }
+.tr-linea { filter: drop-shadow(0 1px 2px rgb(0 0 0 / .25)); }
 .tr-pin { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-fg);
   font: 700 .85rem var(--f-body); border: 2px solid #fff; box-shadow: 0 2px 6px rgb(0 0 0 / .35); }
 
@@ -1601,7 +1614,7 @@ body { font-feature-settings: "tnum" 1; -webkit-font-smoothing: antialiased; }
     </div>
   </div>
   <div class="avviso" id="avviso" hidden></div>
-  <div class="tr-chip" id="trChip" hidden><span id="trChipTesto"></span><button type="button" id="trChipLista">Distributori</button><button type="button" id="trChipChiudi" aria-label="Chiudi il tragitto">✕</button></div>
+  <div class="tr-chip" id="trChip" hidden><span id="trChipTesto"></span><button type="button" id="trChipLista">Elenco</button><button type="button" id="trChipChiudi" aria-label="Chiudi il tragitto">✕</button></div>
 </div>
 
 <section class="pannello" id="pannello">
@@ -1843,6 +1856,7 @@ function iconaPrezzo(i) {
 
 function disegna() {
   stato.strato.clearLayers();
+  if (tragitto.p) disegnaPinTragitto();
   const c = stato.carb, candidati = [];
   if (mappa.getZoom() < ZOOM_PREZZI) {
     if (!stato.centri.size && (stato.pos || stato.posNegata || mossaDaTe)) caricaTutto();
@@ -1860,9 +1874,10 @@ function disegna() {
   }
   const centro = mappa.getCenter(), cc = { lat: centro.lat, lon: centro.lng };
   const b = mappa.getBounds().pad(0.2);
-  let qui = stato.impianti.filter((i) => i.prezzi[c] && passaMarchio(i) && b.contains([i.lat, i.lon]));
+  const delTragitto = new Set(tragitto.ris.map((r) => r.i));   // quelli hanno già il loro segnaposto numerato
+  let qui = stato.impianti.filter((i) => i.prezzi[c] && passaMarchio(i) && !delTragitto.has(i) && b.contains([i.lat, i.lon]));
   if (qui.length > MAX_SEGNAPOSTI) qui = qui.map((i) => [km(cc, i), i]).sort((x, y) => x[0] - y[0]).slice(0, MAX_SEGNAPOSTI).map((x) => x[1]);
-  if (stato.sel && stato.sel.prezzi[c] && !qui.includes(stato.sel)) qui.push(stato.sel);
+  if (stato.sel && stato.sel.prezzi[c] && !qui.includes(stato.sel) && !delTragitto.has(stato.sel)) qui.push(stato.sel);
   for (const f of stato.preferiti) { const i = stato.perId.get(f.id); if (i && i.prezzi[c] && !qui.includes(i) && b.contains([i.lat, i.lon])) qui.push(i); }
   const locali = qui.filter((i) => affidabile(i) && !i.autostrada).map((i) => i.prezzi[c][0]).sort((x, y) => x - y);
   stato.soglieLocali = locali.length >= 8 ? [locali[Math.floor(locali.length * .25)], locali[Math.floor(locali.length * .75)]] : null;
@@ -1894,6 +1909,7 @@ function piazza(lista) {
 // --- lista: i più economici vicino a te (entro pochi km), altrimenti nella zona inquadrata ---
 function aggiornaLista() {
   if (stato.sel) return;
+  if (tragitto.p) { listaTragitto(); return; }
   const lista = $("lista"), c = stato.carb;
   const centro = mappa.getCenter(), cc = { lat: centro.lat, lon: centro.lng };
   // "vicino a te" finché la tua posizione è dentro la mappa (il centro può essere spostato dal pannello)
@@ -1999,7 +2015,7 @@ function mostraSenzaPosizione() {
   apriPannello();
   $("lista").innerHTML = `<li class="vuoto senza-pos"><p>Per vedere subito i distributori più vicini, Pumpy ha bisogno della tua posizione.</p>
     <button type="button" class="torna" id="chiediPos">Usa la mia posizione</button>
-    <span>oppure scrivi il comune nella ricerca in alto</span></li>`;
+    <span>oppure scrivi in alto dove vai, o scegli un comune dal menu ☰</span></li>`;
   $("chiediPos").addEventListener("click", () => { stato.posNegata = false; localizza(true); });
 }
 document.getElementById("ordina").addEventListener("click", (e) => {
@@ -2772,7 +2788,8 @@ function finestraMarchi() {
 }
 // --- Pieno lungo il tragitto: da dove parti a dove arrivi, i distributori più convenienti vicino alla strada ---
 const TR_QUI = "La tua posizione";
-const tragitto = { linea: null, pin: [], ris: [], testo: "" };
+// Tragitto attivo: percorso, partenza/arrivo e i distributori consigliati (ricalcolati se cambi carburante)
+const tragitto = { linea: null, pin: [], ris: [], testo: "", breve: "", p: null, carb: null };
 // Indirizzi (via e civico) con Photon, il cercatore gratuito di OpenStreetMap; solo Italia
 const ITALIA = "6.6,35.4,18.6,47.1";
 const scelti = new Map();   // testo mostrato nel campo -> punto scelto dai suggerimenti
@@ -2890,27 +2907,17 @@ function lungoIlPercorso(punti, maxKm) {
   }
   return trovati;
 }
-function togliTragitto() {
-  if ($("comune")) $("comune").value = "";
+function togliTragitto(perNuovo) {
+  const cera = !!tragitto.p;
+  if (!perNuovo && $("comune")) $("comune").value = "";
   if (tragitto.linea) tragitto.linea.remove();
+  if (tragitto.fine) { tragitto.fine.remove(); tragitto.fine = null; }
   tragitto.pin.forEach((m) => m.remove());
-  tragitto.linea = null; tragitto.pin = []; tragitto.ris = [];
+  tragitto.linea = null; tragitto.pin = []; tragitto.ris = []; tragitto.p = null; tragitto.carb = null;
   $("trChip").hidden = true;
-}
-function listaTragitto(ris, c) {
-  return `<div class="tr-ris">${ris.map((r, n) => `<button type="button" data-n="${n}"${n ? "" : ' class="top"'}><span class="tr-n">${n + 1}</span>
-    <span>${n ? "" : '<span class="tr-top">Conviene</span>'}<span class="tr-nome">${esc(r.i.bandiera || nomeBello(r.i.nome))} · ${esc(nomeBello(r.i.comune || ""))}</span>
-    <span class="tr-dove">al km ${Math.round(r.al)} · ${r.dalla < .15 ? "sulla strada" : `${testoKm(r.dalla)} dalla strada`}</span>
-    ${r.netto >= .5 ? `<span class="tr-risp">${r.netto.toFixed(2).replace(".", ",")} € in meno sul pieno${r.deviazione > .05 ? ", deviazione inclusa" : ""}</span>` : ""}</span>
-    <span class="tr-prezzo">${euro(r.i.prezzi[c][0])}</span></button>`).join("")}</div>`;
-}
-function apriRisultati() {
-  const c = stato.carb, ris = tragitto.ris;
-  finestra("Lungo il tragitto", `<p class="nota">${esc(tragitto.testo)}. ${NOMI[c]}: in cima quello che conviene di più su ${litri()} litri, contando anche la strada per arrivarci. Tocca per i dettagli.</p>
-    ${listaTragitto(ris, c)}<button type="button" class="tutti">Chiudi</button>`, (el, chiudi) => {
-    el.querySelectorAll(".tr-ris button").forEach((b) => b.addEventListener("click", () => { chiudi(); seleziona(ris[+b.dataset.n].i); }));
-    el.querySelector(".tutti").addEventListener("click", chiudi);
-  });
+  $("mappa").classList.remove("con-tragitto"); $("pannello").classList.remove("in-tragitto");
+  $("ordina").hidden = false;
+  if (cera && !perNuovo) { stato.migliore = null; if (stato.sel) chiudiDettaglioOra(); aggiornaLista(); disegna(); }
 }
 function finestraTragitto(pref = {}) {
   const salvato = pref.a ? { a: pref.a } : leggiJSON("tragitto") || {};
@@ -2951,34 +2958,110 @@ async function tragittoTra(tDa, tA, fase) {
       fase("Calcolo il percorso…");
       try { localStorage.setItem("tragitto", JSON.stringify({ da: tDa.trim(), a: tA.trim() })); } catch {}
       const p = await percorso(a, b);
-      const c = stato.carb;
-      const ok = (r) => r.i.prezzi[c] && affidabile(r.i) && passaMarchio(r.i);
-      // prima entro 2 km dalla strada; se sono pochi allargo a 5 km
-      let vicini = lungoIlPercorso(p.punti, p.vero ? 5 : 8).filter(ok);
-      let entro = vicini.filter((r) => r.dalla <= (p.vero ? 2 : 4));
-      if (entro.length < 3) entro = vicini;
-      // conviene = pieno più il carburante per uscire dalla strada e rientrare
-      const media = entro.reduce((m, r) => m + r.i.prezzi[c][0], 0) / entro.length;
-      for (const r of entro) {
-        const p = r.i.prezzi[c][0];
-        r.deviazione = 2 * r.dalla / stato.auto.kml * p;
-        r.netto = (media - p) * litri() - r.deviazione;
+      togliTragitto(true);
+      tragitto.p = p;
+      if (!risultatiTragitto().length) {
+        const c = stato.carb; tragitto.p = null;
+        return `Nessun distributore con ${c === "gpl" ? "GPL" : NOMI[c].toLowerCase()} trovato vicino a questo percorso.`;
       }
-      const ris = entro.sort((x, y) => y.netto - x.netto || x.al - y.al).slice(0, 5);
-      if (!ris.length) return `Nessun distributore con ${c === "gpl" ? "GPL" : NOMI[c].toLowerCase()} trovato vicino a questo percorso.`;
-      togliTragitto();
-      const durata = p.min ? ` · ${p.min >= 60 ? `${Math.floor(p.min / 60)} h ${Math.round(p.min % 60)} min` : `${Math.round(p.min)} min`}` : "";
-      tragitto.testo = `${a.nome === "la tua posizione" ? "Dalla tua posizione" : `Da ${nomeBello(a.nome)}`} a ${nomeBello(b.nome)}, ${Math.round(p.km)} km${durata}${p.vero ? "" : " (in linea d'aria, percorso non disponibile)"}`;
-      tragitto.ris = ris;
-      tragitto.linea = L.polyline(p.punti.map((q) => [q.lat, q.lon]), { color: "#0e9f6e", weight: 5, opacity: .85, dashArray: p.vero ? null : "8 8", interactive: false }).addTo(mappa);
-      tragitto.pin = ris.map((r, n) => L.marker([r.i.lat, r.i.lon], { icon: L.divIcon({ className: "", html: `<div class="tr-pin">${n + 1}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }), zIndexOffset: 2000, title: `${n + 1}. ${euro(r.i.prezzi[c][0])} €/l` })
-        .on("click", () => seleziona(r.i, undefined, true)).addTo(mappa));
-      $("trChipTesto").textContent = `${a.nome === "la tua posizione" ? "Tu" : nomeBello(a.nome)} → ${nomeBello(b.nome)}`;
+      const durata = p.min ? `${p.min >= 60 ? `${Math.floor(p.min / 60)} h ${Math.round(p.min % 60)} min` : `${Math.round(p.min)} min`}` : "";
+      const da = a.nome === "la tua posizione" ? "Tu" : nomeBello(a.nome);
+      tragitto.breve = `${da} → ${nomeBello(b.nome)}`;
+      tragitto.testo = `${Math.round(p.km)} km${durata ? ` · ${durata}` : ""}${p.vero ? "" : " · in linea d'aria"}`;
+      tragitto.linea = L.polyline(p.punti.map((q) => [q.lat, q.lon]), { color: "#0e9f6e", weight: 6, opacity: .9, dashArray: p.vero ? null : "8 8", interactive: false, className: "tr-linea" }).addTo(mappa);
+      const fine = p.punti[p.punti.length - 1];   // l'arrivo: un cerchio pieno in fondo alla linea
+      tragitto.fine = L.circleMarker([fine.lat, fine.lon], { radius: 8, color: "#0e9f6e", weight: 4, fillColor: "#fff", fillOpacity: 1, interactive: false }).addTo(mappa);
+      $("trChipTesto").textContent = tragitto.breve;
       $("trChip").hidden = false;
-      mossaDaTe = true; if (stato.sel) chiudiDettaglio();
-      mappa.fitBounds(tragitto.linea.getBounds().pad(.12));
-      apriRisultati();
+      $("mappa").classList.add("con-tragitto"); $("pannello").classList.add("in-tragitto");
+      mossaDaTe = true; if (stato.sel) chiudiDettaglioOra();
+      disegnaPinTragitto();
+      aggiornaLista();
+      // come per un comune: mappa sul percorso e tendina con l'elenco, che si abbassa trascinando
+      apriPannello();
+      requestAnimationFrame(() => inquadraTragitto());
       return null;
+}
+// I migliori 5 vicino alla strada: conta il pieno più il carburante per uscire e rientrare
+function risultatiTragitto() {
+  const p = tragitto.p, c = stato.carb;
+  if (!p) return [];
+  const ok = (r) => r.i.prezzi[c] && affidabile(r.i) && passaMarchio(r.i);
+  // prima entro 2 km dalla strada; se sono pochi allargo (5 km, 8 in linea d'aria)
+  const vicini = lungoIlPercorso(p.punti, p.vero ? 5 : 8).filter(ok);
+  let entro = vicini.filter((r) => r.dalla <= (p.vero ? 2 : 4));
+  if (entro.length < 3) entro = vicini;
+  const media = entro.length ? entro.reduce((m, r) => m + r.i.prezzi[c][0], 0) / entro.length : 0;
+  for (const r of entro) {
+    const pr = r.i.prezzi[c][0];
+    r.deviazione = 2 * r.dalla / stato.auto.kml * pr;
+    r.netto = (media - pr) * litri() - r.deviazione;
+  }
+  tragitto.ris = entro.sort((x, y) => y.netto - x.netto || x.al - y.al).slice(0, 5);
+  tragitto.carb = c;
+  return tragitto.ris;
+}
+// Sulla mappa i distributori del tragitto restano accesi, col numero della lista; gli altri si attenuano
+function disegnaPinTragitto() {
+  tragitto.pin.forEach((m) => m.remove());
+  const c = stato.carb;
+  tragitto.pin = tragitto.ris.map((r, n) => L.marker([r.i.lat, r.i.lon], {
+    icon: L.divIcon({ className: "", iconSize: null, html: `<div class="pin tr-p${n ? "" : " top"}${stato.sel === r.i ? " scelto" : ""}"><span class="tr-num">${n + 1}</span>${euro(r.i.prezzi[c][0])}</div>` }),
+    zIndexOffset: 3000 - n, title: `${n + 1}. ${r.i.bandiera || r.i.nome} · ${euro(r.i.prezzi[c][0])} €/l`, keyboard: false })
+    .on("click", () => seleziona(r.i, undefined, true)).addTo(mappa));
+}
+// Il percorso intero nello spazio libero tra la barra in alto e la tendina
+function inquadraTragitto() {
+  if (!tragitto.linea) return;
+  const lato = MQ_LATO.matches;
+  const testa = document.querySelector(".testa").getBoundingClientRect().bottom;
+  const pann = lato ? 0 : $("pannello").getBoundingClientRect().height;
+  const punti = [...tragitto.linea.getLatLngs(), ...tragitto.ris.map((r) => L.latLng(r.i.lat, r.i.lon))];
+  mappa.fitBounds(L.latLngBounds(punti), { paddingTopLeft: [28, (lato ? 0 : testa) + 20], paddingBottomRight: [28, pann + 20], maxZoom: 15 });
+}
+// La tendina in modalità tragitto: stessa scheda "consigliato" e stesse righe della lista normale
+function listaTragitto() {
+  const c = stato.carb, lista = $("lista");
+  if (tragitto.carb !== c || !tragitto.ris.length) { risultatiTragitto(); disegnaPinTragitto(); }
+  const ris = tragitto.ris;
+  $("ordina").hidden = true;
+  $("titoloLista").textContent = "Lungo il tragitto";
+  $("conteggio").textContent = `${tragitto.breve} · ${tragitto.testo}`;
+  $("vediTesto").textContent = `I distributori lungo il tragitto`;
+  if (!ris.length) {
+    $("consigliato").hidden = true; stato.migliore = null; aggiornaMini();
+    lista.innerHTML = `<li class="vuoto">Nessun distributore con ${c === "gpl" ? "GPL" : NOMI[c].toLowerCase()} vicino a questo percorso.</li>`;
+    return;
+  }
+  const dove = (r) => `<b>al km ${Math.round(r.al)}</b> · ${r.dalla < .15 ? "sulla strada" : `${testoKm(r.dalla)} dalla strada`}`;
+  const risp = (r) => r.netto >= .5 ? `${r.netto.toFixed(2).replace(".", ",")} €` : "";
+  const migliore = ris[0].i;
+  stato.migliore = migliore;
+  // scheda in cima, come "Il più conveniente vicino a te"
+  const box = $("consigliato"), r0 = ris[0], eta0 = etaPrezzo(migliore.prezzi[c]);
+  box.hidden = false;
+  box.innerHTML = `<button type="button" class="c-scheda" id="cApri">
+      <span class="c-etichetta">Conviene lungo il tragitto</span>
+      <span class="c-nome">${esc(migliore.bandiera || migliore.nome)}</span>
+      <span class="c-dove">${dove(r0)}${eta0 >= 3 ? ` · <span class="${eta0 >= 5 ? "vecchio" : ""}">prezzo di ${testoEta(eta0)}</span>` : ""}</span>
+      ${risp(r0) ? `<span class="c-risp">Risparmi ${risp(r0)}${r0.deviazione > .05 ? ", deviazione inclusa" : ""}</span>` : ""}
+      <span class="c-prezzo">${euro(migliore.prezzi[c][0])}<small>€/l</small></span>
+    </button>
+    <a class="c-vai" ${attrNav(migliore)} aria-label="Portami a ${esc(migliore.bandiera || migliore.nome)}">${ICONA_NAV}<span>Portami</span></a>`;
+  $("cApri").addEventListener("click", () => seleziona(migliore, null, true));
+  lista.innerHTML = ris.map((r, n) => {
+    const i = r.i, [p, d, dal] = i.prezzi[c], eta = etaPrezzo(i.prezzi[c]);
+    const extra = risp(r) ? `<span class="risparmio" title="Rispetto alla media lungo il percorso, su ${litri()} litri${r.deviazione > .05 ? ", deviazione inclusa" : ""}">${risp(r)} in meno sul pieno</span>` : variazione(d, dal, false);
+    return `<li class="${n ? "" : "migliore"}"><button type="button" data-n="${n}">
+      <span class="nome"><span class="tr-num">${n + 1}</span>${n ? "" : '<span class="bollino">Conviene</span>'}${esc(i.bandiera || i.nome)}</span>
+      <span class="prezzo">${euro(p)}</span>
+      <span class="dove">${dove(r)} · ${eta >= 3 ? `<span class="${eta >= 5 ? "vecchio" : ""}">${testoEta(eta)}</span> · ` : ""}${esc(i.comune)}</span>
+      <span class="extra">${extra}</span></button>
+      <a class="nav-veloce" ${attrNav(i)} aria-label="Portami a ${esc(i.bandiera || i.nome)}" title="Portami qui">${ICONA_NAV}</a></li>`;
+  }).join("") + `<li class="vuoto"><button type="button" class="torna" id="trFine">Chiudi il tragitto</button></li>`;
+  lista.querySelectorAll("button[data-n]").forEach((b) => b.addEventListener("click", () => seleziona(ris[+b.dataset.n].i)));
+  $("trFine").addEventListener("click", () => togliTragitto());
+  aggiornaMini();
 }
 // Barra in alto: "Dove vai?" parte dalla tua posizione; senza posizione chiede la partenza
 async function vaiVerso(testo) {
@@ -3008,8 +3091,8 @@ $("comuneVoce").addEventListener("click", () => {
   });
   setTimeout(() => document.querySelector("#cmVal")?.focus(), 50);
 });
-$("trChipLista").addEventListener("click", () => { if (tragitto.ris.length) apriRisultati(); });
-$("trChipChiudi").addEventListener("click", togliTragitto);
+$("trChipLista").addEventListener("click", () => { if (!tragitto.p) return; if (stato.sel) chiudiDettaglioOra(); listaTragitto(); apriPannello(); });
+$("trChipChiudi").addEventListener("click", () => togliTragitto());
 // --- pannello in basso (telefono): chiuso (verdetto + consigliato) o aperto (andamento + lista); si trascina col dito ---
 function aperto() { return !$("pannello").classList.contains("chiuso"); }
 function mettiPannello(apri) {
