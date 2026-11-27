@@ -2787,7 +2787,7 @@ async function cercaIndirizzi(t, quanti = 8) {
     const c = new AbortController(); const tm = setTimeout(() => c.abort(), 6000);
     // vicino a te, o alla zona che stai guardando: così "Via Ro" propone prima le vie della tua città
     const v = stato.pos || ultimaPos || (typeof mappa !== "undefined" && mappa.getZoom() >= 9 ? { lat: mappa.getCenter().lat, lon: mappa.getCenter().lng } : null);
-    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(t)}&lang=it&limit=${quanti + 6}&bbox=${ITALIA}${v ? `&lat=${v.lat}&lon=${v.lon}&location_bias_scale=0.3` : ""}`, { signal: c.signal });
+    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(t)}&limit=${quanti + 6}&bbox=${ITALIA}${v ? `&lat=${v.lat}&lon=${v.lon}&location_bias_scale=0.3` : ""}`, { signal: c.signal });
     clearTimeout(tm);
     const d = await r.json();
     const strada = /^(via|viale|v\.le|piazza|p\.za|corso|c\.so|strada|largo|vicolo|piazzale|lungo)/i.test(t.trim());
